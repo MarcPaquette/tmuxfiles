@@ -4,16 +4,19 @@ set -e
 
 readonly TMUXFILES_REPO_NAME='marcpaquette/tmuxfiles'
 readonly TMUXFILES_REPO_URL="https://github.com/${TMUXFILES_REPO_NAME}"
+readonly TMUXFILES_DEFAULT_DIR="$HOME/.tmux/config"
 
 readonly RED='\033[0;31m'
 readonly END_COLOR='\033[0;m'
 
+# True if $1 is a git checkout of this repo (GitHub names are case-insensitive)
 from_repo() {
   declare dir=$1
 
   (
   [[ -d "${dir}" ]] && cd "${dir}" || return 1
-  [[ -e "${dir}/.git" && "$(git remote -v)" == *"${TMUXFILES_REPO_NAME}"* ]]
+  [[ -e "${dir}/.git" ]] || return 1
+  [[ "$(git remote -v | tr '[:upper:]' '[:lower:]')" == *"${TMUXFILES_REPO_NAME}"* ]]
   )
 }
 
@@ -28,26 +31,35 @@ main() {
     dir="$(cd "${dir}"/.. && pwd)"
   fi
 
-  if [[ -f ~/.tmux.conf && "$(readlink -f ~/.tmux.conf)" != "$dir/tmux.conf" ]]; then
-    echo -n "Existing ~/.tmux.conf found. Overwrite? (y/N) "
-    read -r response
-    if [[ "${response}" == "y" ]]; then
-      rm -f ~/.tmux.conf
-    else
-      echo "${RED}Installation aborted.${END_COLOR}"
-      exit 1
-    fi
-
-  fi
-
   if ! from_repo "${dir}"; then
-    echo "tmuxfiles repository not yet cloned. Cloning..."
-    dir="$HOME/.tmux/config"
-    git clone "${TMUXFILES_REPO_URL}" "${dir}"
+    dir="${TMUXFILES_DEFAULT_DIR}"
+    if ! from_repo "${dir}"; then
+      if [[ -e "${dir}" ]]; then
+        printf "${RED}%s exists but is not a tmuxfiles checkout. Installation aborted.${END_COLOR}\n" "${dir}"
+        exit 1
+      fi
+      echo "tmuxfiles repository not yet cloned. Cloning..."
+      git clone "${TMUXFILES_REPO_URL}" "${dir}"
+    fi
   fi
 
-  if [[ ! -L ~/.tmux.conf ]]; then
-    ln -s "${dir}/tmux.conf" ~/.tmux.conf
+  # Keep the managed checkout up to date on rerun (dev checkouts are left alone)
+  if [[ "${dir}" == "${TMUXFILES_DEFAULT_DIR}" ]]; then
+    echo "Updating ${dir}..."
+    git -C "${dir}" pull --ff-only
+  fi
+
+  # Only touch ~/.tmux.conf once we have a config to point it at
+  if [[ "$(readlink -f ~/.tmux.conf 2>/dev/null)" != "${dir}/tmux.conf" ]]; then
+    if [[ -e ~/.tmux.conf || -L ~/.tmux.conf ]]; then
+      echo -n "Existing ~/.tmux.conf found. Replace with link to ${dir}/tmux.conf? (y/N) "
+      read -r response
+      if [[ "${response}" != "y" ]]; then
+        printf "${RED}Installation aborted.${END_COLOR}\n"
+        exit 1
+      fi
+    fi
+    ln -sfn "${dir}/tmux.conf" ~/.tmux.conf
   fi
 
   if [[ ! -d ~/.tmux/plugins/tpm ]]; then
